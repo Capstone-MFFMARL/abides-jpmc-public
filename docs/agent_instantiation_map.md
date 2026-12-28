@@ -26,10 +26,22 @@ parameter (line 64) and the market-maker parameter list being repeated `num_mm` 
 3. All market makers share one parameter set, so `num_mm` scales total liquidity supply as well as
    agent count (`mm_pov` applies to each maker). See design doc section 10.
 
-## Still to map (pending grep of seed, latency and oracle code)
+## Seeds, latency and oracle (verified from rmsc_density.py)
 
-- How per-agent random states are seeded and whether they depend on the counts.
-- How latency positions are drawn and how the latency matrix is built.
-- The oracle's seed and whether its value path depends on the counts.
+- Line 86 seeds NumPy's global generator: `np.random.seed(seed)`. Every later random draw comes from it.
+- Oracle seed: drawn first (lines 132-133), before any agent, so it does not depend on counts.
+- Exchange, noise, value, market-maker and momentum agents each get a `RandomState` seeded from the next
+  global draw (lines 158, 178, 202, 233, 257). Changing one role's count shifts all later seeds.
+- Noise wake-up times: `get_wake_time(NOISE_MKT_OPEN, NOISE_MKT_CLOSE)` (line 175) takes no random state, so it
+  also consumes the global stream.
+- Kernel seed: drawn after all agents (line 268), so it depends on the total count.
+- Latency: `generate_latency_model(agent_count)` (line 272) in `abides_markets/utils`. Internals not yet
+  checked; the design doc says positions are drawn as one array over all agents.
+- `seed` defaults to the current timestamp (line 32): a run that omits it is not reproducible.
+
+## Still open
+
+- Latency internals (`abides_markets/utils`).
+- Whether the sparse oracle's realised fundamental path depends on agent count (it draws per query).
 - Logging defaults: `log_orders=True`, `exchange_log_orders=None` (must be True to log the order tape),
-  and Kernel `skip_log=True` by default (must be False to save agent logs).
+  Kernel `skip_log=True` (must be False to save agent logs).
