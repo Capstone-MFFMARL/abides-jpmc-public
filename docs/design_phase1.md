@@ -38,8 +38,8 @@ An agent's stable identity is `(role, index within role)`. Its integer ID is onl
 
 ### 5. Role-indexed seeding
 
-    def derive_seed(base_seed, stream, index=0):
-        ss = np.random.SeedSequence([base_seed, stream, index])
+    def derive_seed(base_seed, stream, index=0, role=0):
+        ss = np.random.SeedSequence([base_seed, stream, role, index])
         return int(ss.generate_state(1)[0])
 
 `stream` is a fixed integer for each purpose: exchange, noise, value, market maker, momentum, learner, noise wake-up, latency position, latency model, oracle, kernel. These numbers must never be reordered; new ones are added at the end.

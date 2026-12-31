@@ -1,0 +1,12 @@
+seed: 1
+density_multiplier: 2
+counts:  # base counts, each multiplied by density_multiplier
+  noise: 1000
+  value: 102
+  market_maker: 2
+  momentum: 12
+  learner: 0
+learning_rate: null       # unused until a learner exists
+exploration_budget: null  # unused until a learner exists
+seeding: role
+end_time: "10:00:00"

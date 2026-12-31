@@ -46,7 +46,7 @@ def custom_eq(a: Any, b: Any) -> bool:
 
 
 # Utility function to get agent wake up times to follow a U-quadratic distribution.
-def get_wake_time(open_time, close_time, a=0, b=1):
+def get_wake_time(open_time, close_time, a=0, b=1, random_state=None):
     """
     Draw a time U-quadratically distributed between open_time and close_time.
 
@@ -68,7 +68,8 @@ def get_wake_time(open_time, close_time, a=0, b=1):
         result = cubic_pow((3 / alpha) * y - (beta - a) ** 3) + beta
         return result
 
-    uniform_0_1 = np.random.rand()
+    # None keeps the old behaviour: draw from NumPy's global generator.
+    uniform_0_1 = (np.random if random_state is None else random_state).rand()
     random_multiplier = u_quadratic_inverse_cdf(uniform_0_1)
     wake_time = open_time + random_multiplier * (close_time - open_time)
 
