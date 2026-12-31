@@ -21,7 +21,41 @@ from abides_markets.agents import (
 )
 from abides_markets.models import OrderSizeModel
 from abides_markets.oracles import SparseMeanRevertingOracle
-from abides_markets.utils import generate_latency_model
+from abides_markets.utils import (
+    generate_latency_model,
+    generate_latency_model_from_positions,
+)
+
+# Random stream and role codes. Never reorder these: add new ones at the end.
+(
+    EXCHANGE,
+    NOISE,
+    VALUE,
+    MARKET_MAKER,
+    MOMENTUM,
+    LEARNER,
+    NOISE_WAKEUP,
+    LATENCY_POSITION,
+    LATENCY_MODEL,
+    ORACLE,
+    KERNEL,
+) = range(11)
+
+NYC_TO_SEATTLE_METERS = 3_866_660
+
+
+def derive_seed(base_seed, stream, index=0, role=0):
+    """Seed that depends only on the arguments, never on agent counts or ids."""
+    # Always four entries: SeedSequence treats missing entries like trailing zeros.
+    ss = np.random.SeedSequence([base_seed, stream, role, index])
+    return int(ss.generate_state(1)[0])
+
+
+def _check_count(name, value, minimum=0):
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise TypeError("{} must be an integer, got {!r}".format(name, value))
+    if value < minimum:
+        raise ValueError("{} must be at least {}, got {}".format(name, minimum, value))
 
 
 ########################################################################################################################
@@ -71,6 +105,11 @@ def build_config(
     mm_cancel_limit_delay=50,  # 50 nanoseconds
     # 5) Momentum Agents
     num_momentum_agents=12,
+    # 6) Learners (no learner agent class yet, so only 0 is accepted)
+    num_learners=0,
+    # 7) Density
+    density_multiplier=1,  # multiplies every role count
+    seeding="role",  # "role", or "legacy" for the old sequential draws
 ):
     """
     create the background configuration for rmsc04
@@ -82,8 +121,34 @@ def build_config(
     :rtype: list
     """
 
+    for name, value in (
+        ("num_noise_agents", num_noise_agents),
+        ("num_value_agents", num_value_agents),
+        ("num_mm", num_mm),
+        ("num_momentum_agents", num_momentum_agents),
+        ("num_learners", num_learners),
+    ):
+        _check_count(name, value)
+    _check_count("density_multiplier", density_multiplier, minimum=1)
+    if seeding not in ("role", "legacy"):
+        raise ValueError('seeding must be "role" or "legacy", got {!r}'.format(seeding))
+    if num_learners:
+        raise NotImplementedError("there is no learner agent class yet")
+
+    num_noise_agents *= density_multiplier
+    num_value_agents *= density_multiplier
+    num_mm *= density_multiplier
+    num_momentum_agents *= density_multiplier
+
     # fix seed
     np.random.seed(seed)
+
+    def new_rng(stream, index=0, role=0):
+        if seeding == "legacy":  # next draw from the global generator, order matters
+            s = np.random.randint(low=0, high=2**32, dtype="uint64")
+        else:
+            s = derive_seed(seed, stream, index, role)
+        return np.random.RandomState(seed=s)
 
     def path_wrapper(pomegranate_model_json):
         """
@@ -129,9 +194,7 @@ def build_config(
             "megashock_lambda_a": megashock_lambda_a,
             "megashock_mean": megashock_mean,
             "megashock_var": megashock_var,
-            "random_state": np.random.RandomState(
-                seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-            ),
+            "random_state": new_rng(ORACLE),
         }
     }
 
@@ -155,15 +218,14 @@ def build_config(
                 pipeline_delay=0,
                 computation_delay=0,
                 stream_history=stream_history_length,
-                random_state=np.random.RandomState(
-                    seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-                ),
+                random_state=new_rng(EXCHANGE),
             )
         ]
     )
     agent_types.extend("ExchangeAgent")
     agent_count += 1
 
+    first_id = agent_count
     agents.extend(
         [
             NoiseAgent(
@@ -172,12 +234,16 @@ def build_config(
                 type="NoiseAgent",
                 symbol=ticker,
                 starting_cash=starting_cash,
-                wakeup_time=get_wake_time(NOISE_MKT_OPEN, NOISE_MKT_CLOSE),
+                wakeup_time=get_wake_time(
+                    NOISE_MKT_OPEN,
+                    NOISE_MKT_CLOSE,
+                    random_state=None
+                    if seeding == "legacy"
+                    else new_rng(NOISE_WAKEUP, j - first_id),
+                ),
                 log_orders=log_orders,
                 order_size_model=ORDER_SIZE_MODEL,
-                random_state=np.random.RandomState(
-                    seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-                ),
+                random_state=new_rng(NOISE, j - first_id),
             )
             for j in range(agent_count, agent_count + num_noise_agents)
         ]
@@ -185,6 +251,7 @@ def build_config(
     agent_count += num_noise_agents
     agent_types.extend(["NoiseAgent"])
 
+    first_id = agent_count
     agents.extend(
         [
             ValueAgent(
@@ -199,9 +266,7 @@ def build_config(
                 lambda_a=lambda_a,
                 log_orders=log_orders,
                 order_size_model=ORDER_SIZE_MODEL,
-                random_state=np.random.RandomState(
-                    seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-                ),
+                random_state=new_rng(VALUE, j - first_id),
             )
             for j in range(agent_count, agent_count + num_value_agents)
         ]
@@ -230,9 +295,7 @@ def build_config(
                 spread_alpha=mm_spread_alpha,
                 backstop_quantity=mm_backstop_quantity,
                 log_orders=log_orders,
-                random_state=np.random.RandomState(
-                    seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-                ),
+                random_state=new_rng(MARKET_MAKER, idx),
             )
             for idx, j in enumerate(range(agent_count, agent_count + NUM_MM))
         ]
@@ -240,6 +303,7 @@ def build_config(
     agent_count += NUM_MM
     agent_types.extend("POVMarketMakerAgent")
 
+    first_id = agent_count
     agents.extend(
         [
             MomentumAgent(
@@ -254,9 +318,7 @@ def build_config(
                 poisson_arrival=True,
                 log_orders=log_orders,
                 order_size_model=ORDER_SIZE_MODEL,
-                random_state=np.random.RandomState(
-                    seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-                ),
+                random_state=new_rng(MOMENTUM, j - first_id),
             )
             for j in range(agent_count, agent_count + num_momentum_agents)
         ]
@@ -264,12 +326,27 @@ def build_config(
     agent_count += num_momentum_agents
     agent_types.extend("MomentumAgent")
 
-    # extract kernel seed here to reproduce the state of random generator in old version
-    random_state_kernel = np.random.RandomState(
-        seed=np.random.randint(low=0, high=2**32, dtype="uint64")
-    )
+    # In legacy mode the kernel seed, then the latency draws, must come last.
+    random_state_kernel = new_rng(KERNEL)
     # LATENCY
-    latency_model = generate_latency_model(agent_count)
+    if seeding == "legacy":
+        latency_model = generate_latency_model(agent_count)
+    else:
+        # Positions follow (role, index), in the same order the agents were created.
+        positions = [
+            new_rng(LATENCY_POSITION, index, role).uniform(0.0, NYC_TO_SEATTLE_METERS)
+            for role, count in (
+                (EXCHANGE, 1),
+                (NOISE, num_noise_agents),
+                (VALUE, num_value_agents),
+                (MARKET_MAKER, num_mm),
+                (MOMENTUM, num_momentum_agents),
+            )
+            for index in range(count)
+        ]
+        latency_model = generate_latency_model_from_positions(
+            positions, new_rng(LATENCY_MODEL)
+        )
 
     default_computation_delay = 50  # 50 nanoseconds
 

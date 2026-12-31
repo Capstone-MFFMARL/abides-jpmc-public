@@ -90,7 +90,8 @@ def run_one(num_mm, seed, end_time="10:00:00", warmup="09:31:00", snap_dir=SNAP_
     from abides_core.utils import subdict
     from abides_markets.configs import rmsc_density
 
-    config = rmsc_density.build_config(seed=seed, num_mm=num_mm, end_time=end_time, stdout_log_level="CRITICAL")
+    config = rmsc_density.build_config(seed=seed, num_mm=num_mm, end_time=end_time, stdout_log_level="CRITICAL",
+                                       seeding="legacy")
     kernel = Kernel(
         random_state=config["random_state_kernel"],
         log_dir="",
