@@ -186,6 +186,17 @@ def generate_latency_model(agent_count, latency_type="deterministic"):
     return latency_model
 
 
+def generate_latency_model_from_positions(positions, random_state):
+    """Deterministic latency model for agents at the given positions (metres) on a line."""
+    points = np.asarray(positions, dtype=float).reshape(-1, 1)
+    return LatencyModel(
+        latency_model="deterministic",
+        random_state=random_state,
+        connected=True,
+        min_latency=meters_to_light_ns(squareform(pdist(points))),
+    )
+
+
 def config_add_agents(orig_config_state, agents):
     agent_count = len(orig_config_state["agents"])
     orig_config_state["agents"] = orig_config_state["agents"] + agents
